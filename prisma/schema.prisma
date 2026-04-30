@@ -1,0 +1,60 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  name         String
+  passwordHash String?
+  createdAt    DateTime        @default(now())
+  transactions Transaction[]
+  budgets      Budget[]
+  profile      FinanceProfile?
+}
+
+model FinanceProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  monthlyIncome  Float
+  savingsGoal    Float
+  housingPayment Float    @default(0)
+  debtPayment    Float    @default(0)
+  dependents     Int      @default(0)
+  primaryGoal    String
+  riskTolerance  String
+  notes          String?
+  completedAt    DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Transaction {
+  id          String              @id @default(cuid())
+  userId      String
+  amount      Float
+  category    String
+  merchant    String
+  description String?
+  date        DateTime
+  type        String              @default("EXPENSE")
+  isAnomaly   Boolean             @default(false)
+  createdAt   DateTime            @default(now())
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Budget {
+  id        String   @id @default(cuid())
+  userId    String
+  category  String
+  amount    Float
+  month     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category, month])
+}

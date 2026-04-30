@@ -1,164 +1,127 @@
 # Personal Finance AI Agent
 
-An AI-powered personal finance assistant that helps users track
-spending, optimize budgets, detect anomalies, and make smarter financial
-decisions using machine learning and AI agents.
-
-------------------------------------------------------------------------
-
-## Development Environment Setup
-
-### Prerequisites
-
-Install the following:
-
--   Node.js 20 or later
-    https://nodejs.org/en
--   Python 3.10+ (if using FastAPI backend)
--   Prisma ORM (optional, if using Node backend)
--   Git
-
-------------------------------------------------------------------------
-
-### 1. Clone the Repository
-
-git clone
-https://github.com/your-username/personal-finance-ai-agent.git
-cd personal-finance-ai-agent
-
-------------------------------------------------------------------------
-
-### 2. Install Dependencies
-
-npm install
-
-OR (Python backend):
-
-pip install -r requirements.txt
-
-This installs all dependencies required for local development.
-
-------------------------------------------------------------------------
-
-### 3. Configure Environment Variables
-
-Copy the example environment file:
-
-cp .env.example .env
-
-Or create a `.env` file manually:
-
-DATABASE_URL=your_database_url
-OPENAI_API_KEY=your_api_key
-PLAID_CLIENT_ID=your_plaid_id
-PLAID_SECRET=your_plaid_secret
-
-------------------------------------------------------------------------
-
-### 4. Initialize Database and Prisma Client (Node Only)
-
-npx prisma generate
-npx prisma migrate dev
-
-------------------------------------------------------------------------
-
-### 5. Start the Development Server
-
-Node Backend:
-
-npm run dev
-
-Python Backend:
-
-uvicorn main:app --reload
-
-------------------------------------------------------------------------
-
-### Example Output
-
-Local: http://localhost:3000/
-
-------------------------------------------------------------------------
-
-### Expose Development Server to Network
-
-npm run dev -- --host
-
-------------------------------------------------------------------------
-
-## Recommended Tools
-
--   Visual Studio Code
--   Postman
--   Prisma Studio (npx prisma studio)
--   Git
-
-------------------------------------------------------------------------
-
-## Project Overview
-
-Core capabilities include:
-
--   Expense tracking
--   Budget optimization
--   Financial forecasting
--   AI-powered queries
--   Fraud detection
-
-------------------------------------------------------------------------
-
-## Features
-
--   Financial tracking
--   AI insights
--   Analytics
--   Anomaly detection
--   Forecasting
--   Receipt processing
-
-------------------------------------------------------------------------
+An operational AI-powered personal finance assistant for tracking spending, monitoring budgets, detecting unusual transactions, and asking finance questions against your local data.
 
 ## Tech Stack
 
-Backend: - Node.js or FastAPI
-- Prisma ORM
-  
-AI/ML: - OpenAI
-- LangChain
-- Scikit-learn
+- React + Vite frontend
+- Node.js + Express API
+- Prisma 7 + Prisma Client
+- SQLite local database
+- OpenAI integration with a built-in fallback when no API key is configured
 
-Frontend: - React or Vue
+## Prerequisites
 
-Database: - PostgreSQL or SQLite
+- Node.js 20 or later
+- Git
 
-------------------------------------------------------------------------
+## Setup
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Create your local environment file:
+
+```bash
+cp .env.example .env
+```
+
+On Windows PowerShell, use:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Initialize the local SQLite database and seed demo data:
+
+```bash
+npm run db:setup
+```
+
+You can also use Prisma migrations on a fresh database:
+
+```bash
+npm run prisma:migrate
+npm run db:seed
+```
+
+Start the app:
+
+```bash
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+## User Flow
+
+New users are created from the website:
+
+1. Create an account with name, email, and password.
+2. Complete the finance setup page with income, savings goal, required expenses, goals, risk tolerance, and monthly budgets.
+3. The app saves that information to Prisma, creates initial budget records, adds the starting monthly income transaction, and then opens the dashboard.
+
+Returning users can log in with their email and password. The current local version stores the signed-in user in browser `localStorage`; for production, add server-side sessions or JWT validation before exposing personal financial data.
+
+The API runs on:
+
+```text
+http://localhost:3001
+```
+
+## Environment Variables
+
+```env
+DATABASE_URL="file:./prisma/dev.db"
+OPENAI_API_KEY=""
+PLAID_CLIENT_ID=""
+PLAID_SECRET=""
+JWT_SECRET="change-me-in-production"
+PORT=3001
+WEB_ORIGIN="http://localhost:3000"
+```
+
+`OPENAI_API_KEY` is optional. When it is empty, `/api/agent/query` returns deterministic local finance guidance.
+
+## Scripts
+
+- `npm run dev` - starts the API and web app
+- `npm run dev:api` - starts only the Express API
+- `npm run dev:web` - starts only the Vite web app
+- `npm run build` - builds the frontend
+- `npm run start` - serves the API and built frontend
+- `npm run db:setup` - generates Prisma client, creates SQLite tables, and seeds demo data
+- `npm run db:seed` - resets demo finance data
+- `npm run prisma:generate` - regenerates Prisma Client
+- `npm run prisma:migrate` - standard Prisma migration command
 
 ## API Overview
 
-GET /api/finance/summary/{user_id}
-
+```text
+GET  /api/health
+GET  /api/users/demo
+POST /api/auth/register
+POST /api/auth/login
+GET  /api/users/:user_id
+GET  /api/users/:user_id/profile
+POST /api/users/:user_id/onboarding
+GET  /api/finance/summary/:user_id
+GET  /api/finance/transactions/:user_id
 POST /api/finance/transaction
-
 POST /api/agent/query
+```
 
-------------------------------------------------------------------------
+## Notes
 
-## Security
-
--   API key protection
--   JWT authentication
--   Data anonymization
-
-------------------------------------------------------------------------
-
-## Future Improvements
-
--   Mobile app
--   Investment tracking
--   Voice assistant
-
-------------------------------------------------------------------------
+This project uses Prisma 7 with the `@prisma/adapter-better-sqlite3` driver adapter. `prisma.config.ts` owns the datasource URL for Prisma CLI commands.
 
 ## License
 
-MIT License
+MIT
