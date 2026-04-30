@@ -77,7 +77,7 @@ function App() {
     const result = await response.json();
 
     if (!response.ok) {
-      setAuthError(result.error || "Unable to continue");
+      setAuthError(readApiError(result, "Unable to continue"));
       return;
     }
 
@@ -99,7 +99,7 @@ function App() {
     const result = await response.json();
 
     if (!response.ok) {
-      setAuthError(result.error || "Unable to save finance profile");
+      setAuthError(readApiError(result, "Unable to save finance profile"));
       return;
     }
 
@@ -113,8 +113,9 @@ function App() {
       fetch(`/api/finance/transactions/${userId}`)
     ]);
 
+    const transactionsResult = await transactionsResponse.json();
     setSummary(await summaryResponse.json());
-    setTransactions(await transactionsResponse.json());
+    setTransactions(transactionsResult.data || transactionsResult);
   }
 
   async function submitTransaction(event) {
@@ -440,6 +441,11 @@ function readStoredUser() {
 
 function persistUser(user) {
   localStorage.setItem("financeAgentUser", JSON.stringify(user));
+}
+
+function readApiError(result, fallback) {
+  if (typeof result?.error === "string") return result.error;
+  return result?.error?.message || fallback;
 }
 
 createRoot(document.getElementById("root")).render(<App />);

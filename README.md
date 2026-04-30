@@ -96,6 +96,7 @@ WEB_ORIGIN="http://localhost:3000"
 - `npm run dev:api` - starts only the Express API
 - `npm run dev:web` - starts only the Vite web app
 - `npm run build` - builds the frontend
+- `npm test` - runs finance and validation tests
 - `npm run start` - serves the API and built frontend
 - `npm run db:setup` - generates Prisma client, creates SQLite tables, and seeds demo data
 - `npm run db:seed` - resets demo finance data
@@ -113,10 +114,30 @@ GET  /api/users/:user_id
 GET  /api/users/:user_id/profile
 POST /api/users/:user_id/onboarding
 GET  /api/finance/summary/:user_id
-GET  /api/finance/transactions/:user_id
+GET  /api/finance/transactions/:user_id?page=1&pageSize=25&search=&category=&type=&from=&to=
 POST /api/finance/transaction
+PUT  /api/finance/transaction/:transaction_id
+DELETE /api/finance/transaction/:transaction_id
 POST /api/agent/query
+GET  /api/agent/history/:user_id
 ```
+
+## Data Quality
+
+- Money fields are parsed, bounded, and rounded to cents.
+- Date input is normalized as `YYYY-MM-DD` at midday UTC to reduce timezone drift.
+- Transaction listings support pagination, search, category/type filters, and date ranges.
+- Onboarding income and required-expense transactions use deterministic hashes to avoid duplicate starting records.
+- Transaction create/update/delete and onboarding saves write audit log records.
+- The local database setup script can add new columns/tables to an existing SQLite database.
+
+## AI Behavior
+
+- AI answers include finance profile context such as goal, savings target, risk tolerance, dependents, housing, and debt payments.
+- Recent AI query history is included in future AI context.
+- AI query history is stored in Prisma with answer, model, OpenAI usage flag, latency, token usage, estimated cost, and timestamp.
+- The system prompt includes guardrails for tax, legal, and investment topics.
+- When no `OPENAI_API_KEY` is set, deterministic local fallback guidance is used and logged as `local-fallback`.
 
 ## Notes
 

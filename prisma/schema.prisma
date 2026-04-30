@@ -15,6 +15,8 @@ model User {
   transactions Transaction[]
   budgets      Budget[]
   profile      FinanceProfile?
+  aiQueries    AiQuery[]
+  auditLogs    AuditLog[]
 }
 
 model FinanceProfile {
@@ -43,8 +45,12 @@ model Transaction {
   date        DateTime
   type        String              @default("EXPENSE")
   isAnomaly   Boolean             @default(false)
+  source      String              @default("manual")
+  importHash  String?
   createdAt   DateTime            @default(now())
   user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, importHash])
 }
 
 model Budget {
@@ -57,4 +63,31 @@ model Budget {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, category, month])
+}
+
+model AiQuery {
+  id          String   @id @default(cuid())
+  userId      String
+  question    String
+  answer      String
+  model       String
+  usedOpenAI  Boolean  @default(false)
+  latencyMs   Int      @default(0)
+  promptTokens Int     @default(0)
+  completionTokens Int @default(0)
+  totalTokens  Int     @default(0)
+  estimatedCostCents Float @default(0)
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  action     String
+  entityType String
+  entityId   String?
+  metadata   String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

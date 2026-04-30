@@ -30,9 +30,17 @@ async function main() {
       "date" DATETIME NOT NULL,
       "type" TEXT NOT NULL DEFAULT 'EXPENSE',
       "isAnomaly" BOOLEAN NOT NULL DEFAULT false,
+      "source" TEXT NOT NULL DEFAULT 'manual',
+      "importHash" TEXT,
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT "Transaction_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
     );
+  `);
+
+  await addColumnIfMissing("Transaction", "source", "TEXT NOT NULL DEFAULT 'manual'");
+  await addColumnIfMissing("Transaction", "importHash", "TEXT");
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "Transaction_userId_importHash_key" ON "Transaction"("userId", "importHash");
   `);
 
   await prisma.$executeRawUnsafe(`
@@ -71,6 +79,42 @@ async function main() {
 
   await prisma.$executeRawUnsafe(`
     CREATE UNIQUE INDEX IF NOT EXISTS "FinanceProfile_userId_key" ON "FinanceProfile"("userId");
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "AiQuery" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "question" TEXT NOT NULL,
+      "answer" TEXT NOT NULL,
+      "model" TEXT NOT NULL,
+      "usedOpenAI" BOOLEAN NOT NULL DEFAULT false,
+      "latencyMs" INTEGER NOT NULL DEFAULT 0,
+      "promptTokens" INTEGER NOT NULL DEFAULT 0,
+      "completionTokens" INTEGER NOT NULL DEFAULT 0,
+      "totalTokens" INTEGER NOT NULL DEFAULT 0,
+      "estimatedCostCents" REAL NOT NULL DEFAULT 0,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "AiQuery_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+  `);
+
+  await addColumnIfMissing("AiQuery", "promptTokens", "INTEGER NOT NULL DEFAULT 0");
+  await addColumnIfMissing("AiQuery", "completionTokens", "INTEGER NOT NULL DEFAULT 0");
+  await addColumnIfMissing("AiQuery", "totalTokens", "INTEGER NOT NULL DEFAULT 0");
+  await addColumnIfMissing("AiQuery", "estimatedCostCents", "REAL NOT NULL DEFAULT 0");
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "AuditLog" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "action" TEXT NOT NULL,
+      "entityType" TEXT NOT NULL,
+      "entityId" TEXT,
+      "metadata" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "AuditLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
   `);
 
   console.log("SQLite database is ready.");

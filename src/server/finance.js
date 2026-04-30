@@ -1,4 +1,4 @@
-export function summarizeFinances(transactions, budgets) {
+export function summarizeFinances(transactions, budgets, profile = null) {
   const income = sumByType(transactions, "INCOME");
   const expenses = sumByType(transactions, "EXPENSE");
   const netCashflow = income - expenses;
@@ -26,7 +26,8 @@ export function summarizeFinances(transactions, budgets) {
     byCategory,
     budgetStatus,
     anomalies,
-    forecast
+    forecast,
+    profile
   };
 }
 
@@ -71,12 +72,26 @@ export function forecastCashflow(transactions) {
   };
 }
 
-export function buildFinanceContext(summary) {
+export function buildFinanceContext(summary, recentQueries = []) {
   const categories = Object.entries(summary.byCategory)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
     .map(([category, amount]) => `${category}: $${amount.toFixed(2)}`)
     .join(", ");
+
+  const profileLines = summary.profile
+    ? [
+        `Primary goal: ${summary.profile.primaryGoal}`,
+        `Savings goal: $${summary.profile.savingsGoal.toFixed(2)}`,
+        `Risk tolerance: ${summary.profile.riskTolerance}`,
+        `Dependents: ${summary.profile.dependents}`,
+        `Debt payment: $${summary.profile.debtPayment.toFixed(2)}`,
+        `Housing payment: $${summary.profile.housingPayment.toFixed(2)}`
+      ]
+    : ["Profile: not completed"];
+  const historyLines = recentQueries.length
+    ? recentQueries.map((item) => `Previous Q: ${item.question}\nPrevious A: ${item.answer}`).join("\n")
+    : "No previous AI conversation history.";
 
   return [
     `Income: $${summary.income.toFixed(2)}`,
@@ -84,7 +99,9 @@ export function buildFinanceContext(summary) {
     `Net cashflow: $${summary.netCashflow.toFixed(2)}`,
     `Savings rate: ${summary.savingsRate}%`,
     `Top expense categories: ${categories || "none"}`,
-    `Anomalies: ${summary.anomalies.length}`
+    `Anomalies: ${summary.anomalies.length}`,
+    ...profileLines,
+    `Recent AI history:\n${historyLines}`
   ].join("\n");
 }
 
@@ -107,7 +124,9 @@ export function fallbackAgentAnswer(question, summary) {
   }
 
   if (lowerQuestion.includes("save") || lowerQuestion.includes("saving")) {
-    return `Your estimated savings rate is ${summary.savingsRate}%. ${summary.savingsRate >= 20 ? "That is a strong baseline." : "Try reducing the largest flexible category this month."}`;
+    const target = summary.profile?.savingsGoal;
+    const targetLine = target ? ` Your monthly savings goal is $${target.toFixed(2)}.` : "";
+    return `Your estimated savings rate is ${summary.savingsRate}%.${targetLine} ${summary.savingsRate >= 20 ? "That is a strong baseline." : "Try reducing the largest flexible category this month."}`;
   }
 
   return topCategory

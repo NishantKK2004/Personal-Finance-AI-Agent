@@ -8,6 +8,16 @@ import OpenAI from "openai";
 import { hashPassword, publicUser, verifyPassword } from "./auth.js";
 import { prisma } from "./db.js";
 import { buildFinanceContext, fallbackAgentAnswer, summarizeFinances } from "./finance.js";
+import {
+  badRequest,
+  buildTransactionHash,
+  cleanText,
+  normalizeTransactionType,
+  optionalText,
+  parseDateOnly,
+  parseInteger,
+  parseMoney
+} from "./validation.js";
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
@@ -147,23 +157,41 @@ app.post("/api/users/:user_id/onboarding", async (request, response, next) => {
         });
       }
 
-      await tx.transaction.create({
-        data: {
-          userId,
-          amount: onboarding.profile.monthlyIncome,
-          category: "Income",
-          merchant: "Monthly Income",
-          description: "Income entered during onboarding",
-          date: new Date(),
-          type: "INCOME"
-        }
+      const incomeDate = parseDateOnly(new Date().toISOString().slice(0, 10));
+      const incomeData = {
+        userId,
+        amount: onboarding.profile.monthlyIncome,
+        category: "Income",
+        merchant: "Monthly Income",
+        description: "Income entered during onboarding",
+        date: incomeDate,
+        type: "INCOME",
+        source: "onboarding"
+      };
+      incomeData.importHash = buildTransactionHash(incomeData);
+
+      await tx.transaction.upsert({
+        where: { userId_importHash: { userId, importHash: incomeData.importHash } },
+        update: incomeData,
+        create: incomeData
       });
 
       if (onboarding.startingExpenses.length) {
-        await tx.transaction.createMany({
-          data: onboarding.startingExpenses.map((expense) => ({ ...expense, userId }))
-        });
+        for (const expense of onboarding.startingExpenses) {
+          const data = { ...expense, userId };
+          data.importHash = buildTransactionHash(data);
+          await tx.transaction.upsert({
+            where: { userId_importHash: { userId, importHash: data.importHash } },
+            update: data,
+            create: data
+          });
+        }
       }
+
+      await writeAuditLog(tx, userId, "UPSERT", "FinanceProfile", userId, {
+        budgets: onboarding.budgets.length,
+        source: "onboarding"
+      });
     });
 
     const savedUser = await prisma.user.findUnique({
@@ -180,8 +208,8 @@ app.post("/api/users/:user_id/onboarding", async (request, response, next) => {
 app.get("/api/finance/summary/:user_id", async (request, response, next) => {
   try {
     const userId = request.params.user_id;
-    const { transactions, budgets } = await getFinanceData(userId);
-    response.json(summarizeFinances(transactions, budgets));
+    const { transactions, budgets, profile } = await getFinanceData(userId);
+    response.json(summarizeFinances(transactions, budgets, profile));
   } catch (error) {
     next(error);
   }
@@ -189,11 +217,25 @@ app.get("/api/finance/summary/:user_id", async (request, response, next) => {
 
 app.get("/api/finance/transactions/:user_id", async (request, response, next) => {
   try {
-    const transactions = await prisma.transaction.findMany({
-      where: { userId: request.params.user_id },
-      orderBy: { date: "desc" }
+    const { where, pagination } = buildTransactionQuery(request.params.user_id, request.query);
+    const [transactions, total] = await Promise.all([
+      prisma.transaction.findMany({
+        where,
+        orderBy: { date: "desc" },
+        skip: pagination.skip,
+        take: pagination.take
+      }),
+      prisma.transaction.count({ where })
+    ]);
+    response.json({
+      data: transactions,
+      pagination: {
+        page: pagination.page,
+        pageSize: pagination.take,
+        total,
+        totalPages: Math.ceil(total / pagination.take)
+      }
     });
-    response.json(transactions);
   } catch (error) {
     next(error);
   }
@@ -203,7 +245,60 @@ app.post("/api/finance/transaction", async (request, response, next) => {
   try {
     const data = normalizeTransactionInput(request.body);
     const transaction = await prisma.transaction.create({ data });
+    await writeAuditLog(prisma, data.userId, "CREATE", "Transaction", transaction.id, {
+      amount: transaction.amount,
+      category: transaction.category
+    });
     response.status(201).json(transaction);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/finance/transaction/:transaction_id", async (request, response, next) => {
+  try {
+    const data = normalizeTransactionInput(request.body);
+    const transaction = await prisma.transaction.update({
+      where: { id: request.params.transaction_id },
+      data
+    });
+    await writeAuditLog(prisma, data.userId, "UPDATE", "Transaction", transaction.id, {
+      amount: transaction.amount,
+      category: transaction.category
+    });
+    response.json(transaction);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete("/api/finance/transaction/:transaction_id", async (request, response, next) => {
+  try {
+    const { userId } = request.body;
+    if (!userId) throw badRequest("userId is required");
+
+    const transaction = await prisma.transaction.delete({
+      where: { id: request.params.transaction_id }
+    });
+    await writeAuditLog(prisma, userId, "DELETE", "Transaction", transaction.id, {
+      amount: transaction.amount,
+      category: transaction.category
+    });
+    response.status(204).send();
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/agent/history/:user_id", async (request, response, next) => {
+  try {
+    const limit = Math.min(Number(request.query.limit || 20), 100);
+    const history = await prisma.aiQuery.findMany({
+      where: { userId: request.params.user_id },
+      orderBy: { createdAt: "desc" },
+      take: limit
+    });
+    response.json({ data: history });
   } catch (error) {
     next(error);
   }
@@ -217,11 +312,30 @@ app.post("/api/agent/query", async (request, response, next) => {
       return;
     }
 
-    const { transactions, budgets } = await getFinanceData(userId);
-    const summary = summarizeFinances(transactions, budgets);
-    const answer = await answerWithAgent(query, summary);
+    const { transactions, budgets, profile } = await getFinanceData(userId);
+    const summary = summarizeFinances(transactions, budgets, profile);
+    const recentQueries = await prisma.aiQuery.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: 3
+    });
+    const aiResult = await answerWithAgent(query, summary, recentQueries);
+    const savedQuery = await prisma.aiQuery.create({
+      data: {
+        userId,
+        question: cleanText(query, "query", { maxLength: 1000 }),
+        answer: aiResult.answer,
+        model: aiResult.model,
+        usedOpenAI: aiResult.usedOpenAI,
+        latencyMs: aiResult.latencyMs,
+        promptTokens: aiResult.promptTokens,
+        completionTokens: aiResult.completionTokens,
+        totalTokens: aiResult.totalTokens,
+        estimatedCostCents: aiResult.estimatedCostCents
+      }
+    });
 
-    response.json({ answer, summary });
+    response.json({ answer: aiResult.answer, summary, historyId: savedQuery.id });
   } catch (error) {
     next(error);
   }
@@ -234,7 +348,12 @@ app.get("*", (_request, response) => {
 
 app.use((error, _request, response, _next) => {
   console.error(error);
-  response.status(error.status || 500).json({ error: error.message || "Internal server error" });
+  response.status(error.status || 500).json({
+    error: {
+      message: error.message || "Internal server error",
+      details: error.details || null
+    }
+  });
 });
 
 app.listen(port, () => {
@@ -242,12 +361,13 @@ app.listen(port, () => {
 });
 
 async function getFinanceData(userId) {
-  const [transactions, budgets] = await Promise.all([
+  const [transactions, budgets, profile] = await Promise.all([
     prisma.transaction.findMany({ where: { userId }, orderBy: { date: "desc" } }),
-    prisma.budget.findMany({ where: { userId }, orderBy: { category: "asc" } })
+    prisma.budget.findMany({ where: { userId }, orderBy: { category: "asc" } }),
+    prisma.financeProfile.findUnique({ where: { userId } })
   ]);
 
-  return { transactions, budgets };
+  return { transactions, budgets, profile };
 }
 
 async function getOrCreateDemoUser() {
@@ -270,27 +390,59 @@ async function getOrCreateDemoUser() {
   });
 }
 
-async function answerWithAgent(query, summary) {
+async function answerWithAgent(query, summary, recentQueries = []) {
+  const start = Date.now();
   if (!process.env.OPENAI_API_KEY) {
-    return fallbackAgentAnswer(query, summary);
+    return {
+      answer: fallbackAgentAnswer(query, summary),
+      model: "local-fallback",
+      usedOpenAI: false,
+      latencyMs: Date.now() - start,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      estimatedCostCents: 0
+    };
   }
 
+  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   const completion = await client.chat.completions.create({
-    model: "gpt-4o-mini",
+    model,
     messages: [
       {
         role: "system",
-        content: "You are a careful personal finance assistant. Give concise, practical guidance. Do not provide legal, tax, or investment advice as certainty."
+        content: "You are a careful personal finance assistant. Give concise, practical guidance. Do not provide tax, legal, or investment advice as certainty. When the user asks for those topics, provide educational framing and suggest a qualified professional."
       },
       {
         role: "user",
-        content: `Question: ${query}\n\nFinancial context:\n${buildFinanceContext(summary)}`
+        content: `Question: ${query}\n\nFinancial context:\n${buildFinanceContext(summary, recentQueries)}`
       }
     ]
   });
 
-  return completion.choices[0]?.message?.content || fallbackAgentAnswer(query, summary);
+  return {
+    answer: completion.choices[0]?.message?.content || fallbackAgentAnswer(query, summary),
+    model,
+    usedOpenAI: true,
+    latencyMs: Date.now() - start,
+    promptTokens: completion.usage?.prompt_tokens || 0,
+    completionTokens: completion.usage?.completion_tokens || 0,
+    totalTokens: completion.usage?.total_tokens || 0,
+    estimatedCostCents: estimateOpenAICostCents(model, completion.usage)
+  };
+}
+
+function estimateOpenAICostCents(model, usage = {}) {
+  const pricing = {
+    "gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 }
+  };
+  const rates = pricing[model];
+  if (!rates || !usage) return 0;
+
+  const inputCost = ((usage.prompt_tokens || 0) / 1_000_000) * rates.inputPerMillion;
+  const outputCost = ((usage.completion_tokens || 0) / 1_000_000) * rates.outputPerMillion;
+  return Math.round((inputCost + outputCost) * 100 * 10000) / 10000;
 }
 
 function normalizeTransactionInput(body) {
@@ -303,16 +455,20 @@ function normalizeTransactionInput(body) {
     }
   }
 
-  return {
-    userId: body.userId,
-    amount: Number(body.amount),
-    category: String(body.category).trim(),
-    merchant: String(body.merchant).trim(),
-    description: body.description ? String(body.description).trim() : null,
-    date: new Date(body.date),
-    type: body.type === "INCOME" ? "INCOME" : "EXPENSE",
+  const data = {
+    userId: cleanText(body.userId, "userId", { maxLength: 80 }),
+    amount: parseMoney(body.amount, "amount"),
+    category: cleanText(body.category, "category", { maxLength: 80 }),
+    merchant: cleanText(body.merchant, "merchant", { maxLength: 120 }),
+    description: optionalText(body.description, "description", 500),
+    date: parseDateOnly(body.date),
+    type: normalizeTransactionType(body.type),
+    source: cleanText(body.source || "manual", "source", { maxLength: 40 }),
     isAnomaly: Boolean(body.isAnomaly)
   };
+
+  data.importHash = body.importHash || buildTransactionHash(data);
+  return data;
 }
 
 function normalizeOnboardingInput(body) {
@@ -326,14 +482,14 @@ function normalizeOnboardingInput(body) {
   }
 
   const profile = {
-    monthlyIncome: Number(body.monthlyIncome),
-    savingsGoal: Number(body.savingsGoal),
-    housingPayment: Number(body.housingPayment || 0),
-    debtPayment: Number(body.debtPayment || 0),
-    dependents: Number(body.dependents || 0),
-    primaryGoal: String(body.primaryGoal).trim(),
-    riskTolerance: String(body.riskTolerance).trim(),
-    notes: body.notes ? String(body.notes).trim() : null
+    monthlyIncome: parseMoney(body.monthlyIncome, "monthlyIncome"),
+    savingsGoal: parseMoney(body.savingsGoal, "savingsGoal"),
+    housingPayment: parseMoney(body.housingPayment || 0, "housingPayment"),
+    debtPayment: parseMoney(body.debtPayment || 0, "debtPayment"),
+    dependents: parseInteger(body.dependents || 0, "dependents"),
+    primaryGoal: cleanText(body.primaryGoal, "primaryGoal", { maxLength: 120 }),
+    riskTolerance: cleanText(body.riskTolerance, "riskTolerance", { maxLength: 40 }),
+    notes: optionalText(body.notes, "notes", 1000)
   };
 
   const budgets = normalizeBudgetInputs(body.budgets);
@@ -350,8 +506,8 @@ function normalizeBudgetInputs(budgets = []) {
 
   return budgets
     .map((budget) => ({
-      category: String(budget.category || "").trim(),
-      amount: Number(budget.amount || 0)
+      category: cleanText(budget.category || "", "budget category", { maxLength: 80 }),
+      amount: parseMoney(budget.amount || 0, "budget amount")
     }))
     .filter((budget) => budget.category && budget.amount > 0);
 }
@@ -363,8 +519,52 @@ function buildStartingExpense(amount, category, merchant) {
     merchant,
     description: "Expense entered during onboarding",
     date: new Date(),
-    type: "EXPENSE"
+    type: "EXPENSE",
+    source: "onboarding"
   };
+}
+
+function buildTransactionQuery(userId, query) {
+  const page = Math.max(parseInteger(query.page || 1, "page", { minimum: 1, maximum: 100000 }), 1);
+  const take = Math.min(parseInteger(query.pageSize || 25, "pageSize", { minimum: 1, maximum: 100 }), 100);
+  const where = { userId };
+
+  if (query.type) where.type = normalizeTransactionType(query.type);
+  if (query.category) where.category = { contains: cleanText(query.category, "category", { maxLength: 80 }) };
+  if (query.search) {
+    const search = cleanText(query.search, "search", { maxLength: 120 });
+    where.OR = [
+      { merchant: { contains: search } },
+      { category: { contains: search } },
+      { description: { contains: search } }
+    ];
+  }
+  if (query.from || query.to) {
+    where.date = {};
+    if (query.from) where.date.gte = parseDateOnly(query.from, "from");
+    if (query.to) where.date.lte = parseDateOnly(query.to, "to");
+  }
+
+  return {
+    where,
+    pagination: {
+      page,
+      take,
+      skip: (page - 1) * take
+    }
+  };
+}
+
+async function writeAuditLog(client, userId, action, entityType, entityId, metadata = null) {
+  await client.auditLog.create({
+    data: {
+      userId,
+      action,
+      entityType,
+      entityId,
+      metadata: metadata ? JSON.stringify(metadata) : null
+    }
+  });
 }
 
 function normalizeEmail(email) {

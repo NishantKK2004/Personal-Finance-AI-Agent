@@ -12,7 +12,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "db:setup": "npm run prisma:generate && tsx prisma/setup.js && npm run db:seed",
-    "db:seed": "tsx prisma/seed.js"
+    "db:seed": "tsx prisma/seed.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "^7.8.0",
